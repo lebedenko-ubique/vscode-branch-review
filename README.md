@@ -23,6 +23,7 @@ Base: main            merge-base a1b2c3d     ← click to pick another branch / 
 - Files are compared against the **merge-base** of the base and `HEAD` (as in a PR). Set `branchReview.useMergeBase: false` to diff against the base tip instead.
 - Click a file to open a diff of the base against the **working tree**. The right side is the real file, so anything you type there becomes a normal unstaged change.
 - The list refreshes on its own when files change, when you commit, or when you switch branches. Each branch has its own review state.
+- Hover the **Unreviewed** header and click the tree icon to group its files by folder, or the list icon to go back. A folder that only contains another folder is shown as one node (`src/utils`). *Open Next Unreviewed File* follows the order you see.
 
 ## In the diff editor
 
@@ -50,6 +51,7 @@ Marking a file as viewed records a hash of its content. If the content changes, 
 | `branchReview.useMergeBase` | `true` | Diff against the merge-base (PR style) |
 | `branchReview.includeUntracked` | `true` | Include new files that haven't been `git add`-ed |
 | `branchReview.resetViewedOnChange` | `true` | See above |
+| `branchReview.unreviewedAsTree` | `false` | Show Unreviewed as a folder tree (the toggle on the Unreviewed header sets this) |
 
 ## Development
 

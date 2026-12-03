@@ -90,6 +90,18 @@
         "icon": "$(arrow-down)"
       },
       {
+        "command": "branchReview.viewUnreviewedAsTree",
+        "title": "View Unreviewed as Tree",
+        "category": "Branch Review",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "branchReview.viewUnreviewedAsList",
+        "title": "View Unreviewed as List",
+        "category": "Branch Review",
+        "icon": "$(list-flat)"
+      },
+      {
         "command": "branchReview.flagLine",
         "title": "Flag Line(s) for Review",
         "category": "Branch Review",
@@ -223,6 +235,16 @@
           "command": "branchReview.copyFlagsMarkdown",
           "when": "view == branchReview.files && viewItem == group.flagged",
           "group": "inline@1"
+        },
+        {
+          "command": "branchReview.viewUnreviewedAsTree",
+          "when": "view == branchReview.files && viewItem == group.unviewed && !config.branchReview.unreviewedAsTree",
+          "group": "inline@1"
+        },
+        {
+          "command": "branchReview.viewUnreviewedAsList",
+          "when": "view == branchReview.files && viewItem == group.unviewed && config.branchReview.unreviewedAsTree",
+          "group": "inline@1"
         }
       ],
       "editor/title": [
@@ -276,7 +298,9 @@
         { "command": "branchReview.openFile", "when": "false" },
         { "command": "branchReview.editFlag", "when": "false" },
         { "command": "branchReview.removeFlag", "when": "false" },
-        { "command": "branchReview.goToFlag", "when": "false" }
+        { "command": "branchReview.goToFlag", "when": "false" },
+        { "command": "branchReview.viewUnreviewedAsTree", "when": "!config.branchReview.unreviewedAsTree" },
+        { "command": "branchReview.viewUnreviewedAsList", "when": "config.branchReview.unreviewedAsTree" }
       ]
     },
     "keybindings": [
@@ -315,6 +339,11 @@
           "type": "boolean",
           "default": true,
           "description": "Move a viewed file back to Unreviewed when its content changes (including your own edits). When off, the file stays viewed but is marked as 'changed since viewed'."
+        },
+        "branchReview.unreviewedAsTree": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show Unreviewed files as a tree grouped by folder instead of a flat list. Toggle it with the button on the Unreviewed header."
         }
       }
     },

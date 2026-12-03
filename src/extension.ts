@@ -119,8 +119,8 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const openNextUnreviewed = async (after?: string) => {
-    const all = model.files;
-    const unviewed = tree.unviewedFiles();
+    const all = tree.filesInReviewOrder();
+    const unviewed = all.filter((f) => f.viewed === 'unviewed');
     if (unviewed.length === 0) {
       void vscode.window.showInformationMessage('Branch Review: all files viewed 🎉');
       return;
@@ -159,6 +159,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument(() => scheduleRefresh(100)),
     vscode.workspace.onDidChangeWorkspaceFolders(() => scheduleRefresh(0)),
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('branchReview.unreviewedAsTree')) {
+        tree.refresh(); // don't wait for git
+      }
       if (e.affectsConfiguration('branchReview')) {
         scheduleRefresh(0);
       }
@@ -282,6 +285,15 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   reg('branchReview.nextFile', () => openNextUnreviewed(activeReviewPath()));
+
+  const setUnreviewedAsTree = (asTree: boolean) => {
+    const cfg = vscode.workspace.getConfiguration('branchReview');
+    // Write where the value is set now, so a workspace setting doesn't override the toggle.
+    const inWorkspace = cfg.inspect<boolean>('unreviewedAsTree')?.workspaceValue !== undefined;
+    return cfg.update('unreviewedAsTree', asTree, inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
+  };
+  reg('branchReview.viewUnreviewedAsTree', () => setUnreviewedAsTree(true));
+  reg('branchReview.viewUnreviewedAsList', () => setUnreviewedAsTree(false));
 
   reg('branchReview.flagLine', async (arg?: unknown) => {
     const editor = vscode.window.activeTextEditor;

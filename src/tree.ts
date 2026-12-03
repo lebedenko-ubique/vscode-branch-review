@@ -8,8 +8,20 @@ export type Node =
   | { kind: 'base' }
   | { kind: 'error'; message: string }
   | { kind: 'group'; group: 'unviewed' | 'viewed' | 'flagged' }
+  | { kind: 'folder'; folder: Folder }
   | { kind: 'file'; file: ReviewFile }
   | { kind: 'flag'; flag: Flag };
+
+/** A directory in the Unreviewed tree. Chains of single-child directories are merged into one. */
+export interface Folder {
+  /** Repo-relative path of the (deepest) directory; '.' for the root. */
+  path: string;
+  /** Shown name: the last segment, or e.g. "src/utils" for a merged chain. */
+  label: string;
+  parent: Folder | undefined;
+  folders: Folder[];
+  files: ReviewFile[];
+}
 
 export class ReviewTreeProvider implements vscode.TreeDataProvider<Node> {
   private readonly _onDidChangeTreeData = new vscode.EventEmitter<Node | undefined>();
@@ -21,8 +33,28 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<Node> {
     this._onDidChangeTreeData.fire(undefined);
   }
 
+  unviewedAsTree(): boolean {
+    return vscode.workspace.getConfiguration('branchReview').get<boolean>('unreviewedAsTree', false);
+  }
+
   unviewedFiles(): ReviewFile[] {
     return this.model.files.filter((f) => f.viewed === 'unviewed');
+  }
+
+  /** All files in the order Unreviewed shows them, so "next file" follows what you see. */
+  filesInReviewOrder(): ReviewFile[] {
+    return this.unviewedAsTree() ? flatten(buildFolderTree(this.model.files)) : this.model.files;
+  }
+
+  private folderChildren(folder: Folder): Node[] {
+    return [
+      ...folder.folders.map((f): Node => ({ kind: 'folder', folder: f })),
+      ...folder.files.map((file): Node => ({ kind: 'file', file })),
+    ];
+  }
+
+  private unviewedParent(folder: Folder | undefined): Node {
+    return folder?.parent ? { kind: 'folder', folder } : { kind: 'group', group: 'unviewed' };
   }
 
   viewedFiles(): ReviewFile[] {
@@ -48,19 +80,34 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<Node> {
     if (node.kind === 'group') {
       switch (node.group) {
         case 'unviewed':
-          return this.unviewedFiles().map((file) => ({ kind: 'file', file }));
+          return this.unviewedAsTree()
+            ? this.folderChildren(buildFolderTree(this.unviewedFiles()))
+            : this.unviewedFiles().map((file) => ({ kind: 'file', file }));
         case 'viewed':
           return this.viewedFiles().map((file) => ({ kind: 'file', file }));
         case 'flagged':
           return this.sortedFlags().map((flag) => ({ kind: 'flag', flag }));
       }
     }
+    if (node.kind === 'folder') {
+      return this.folderChildren(node.folder);
+    }
     return [];
   }
 
   getParent(node: Node): Node | undefined {
     if (node.kind === 'file') {
-      return { kind: 'group', group: node.file.viewed === 'unviewed' ? 'unviewed' : 'viewed' };
+      if (node.file.viewed !== 'unviewed') {
+        return { kind: 'group', group: 'viewed' };
+      }
+      if (!this.unviewedAsTree()) {
+        return { kind: 'group', group: 'unviewed' };
+      }
+      const root = buildFolderTree(this.unviewedFiles());
+      return this.unviewedParent(findFolder(root, path.posix.dirname(node.file.path)));
+    }
+    if (node.kind === 'folder') {
+      return this.unviewedParent(node.folder.parent);
     }
     if (node.kind === 'flag') {
       return { kind: 'group', group: 'flagged' };
@@ -120,6 +167,17 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<Node> {
         item.contextValue = `group.${node.group}`;
         return item;
       }
+      case 'folder': {
+        const fo = node.folder;
+        // An item URI without a status gets the theme's folder icon but no status decoration.
+        const item = new vscode.TreeItem(itemUri(fo.path, ''), vscode.TreeItemCollapsibleState.Expanded);
+        item.id = `folder:${fo.path}`;
+        item.label = fo.label;
+        item.iconPath = vscode.ThemeIcon.Folder;
+        item.tooltip = fo.path;
+        item.contextValue = 'folder';
+        return item;
+      }
       case 'file': {
         const f = node.file;
         const item = new vscode.TreeItem(itemUri(f.path, f.status), vscode.TreeItemCollapsibleState.None);
@@ -127,7 +185,8 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<Node> {
         item.label = path.posix.basename(f.path);
         const dir = path.posix.dirname(f.path);
         const parts: string[] = [];
-        if (dir !== '.') {
+        // In the tree the folder is already shown by the nesting.
+        if (dir !== '.' && !(f.viewed === 'unviewed' && this.unviewedAsTree())) {
           parts.push(dir);
         }
         if (f.binary) {
@@ -183,6 +242,66 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<Node> {
   }
 }
 
+/**
+ * Groups files by directory. Folders come before files, both sorted by name. A folder with no
+ * files and a single subfolder is merged with it ("src" + "utils" → "src/utils").
+ */
+export function buildFolderTree(files: ReviewFile[]): Folder {
+  const root: Folder = { path: '.', label: '', parent: undefined, folders: [], files: [] };
+  const byPath = new Map<string, Folder>([['.', root]]);
+  const folderFor = (dir: string): Folder => {
+    let folder = byPath.get(dir);
+    if (!folder) {
+      const parent = folderFor(path.posix.dirname(dir));
+      folder = { path: dir, label: path.posix.basename(dir), parent, folders: [], files: [] };
+      parent.folders.push(folder);
+      byPath.set(dir, folder);
+    }
+    return folder;
+  };
+  for (const file of files) {
+    folderFor(path.posix.dirname(file.path)).files.push(file);
+  }
+
+  // Sort by the real directory names before merging, so the order is the same whatever gets merged.
+  const sort = (folder: Folder) => {
+    folder.folders.sort((a, b) => a.label.localeCompare(b.label));
+    folder.files.sort((a, b) => path.posix.basename(a.path).localeCompare(path.posix.basename(b.path)));
+    folder.folders.forEach(sort);
+  };
+  const merge = (folder: Folder) => {
+    folder.folders = folder.folders.map((sub) => {
+      while (sub.files.length === 0 && sub.folders.length === 1) {
+        const only = sub.folders[0];
+        only.label = `${sub.label}/${only.label}`;
+        sub = only;
+      }
+      sub.parent = folder;
+      merge(sub);
+      return sub;
+    });
+  };
+  sort(root);
+  merge(root);
+  return root;
+}
+
+function flatten(folder: Folder): ReviewFile[] {
+  return [...folder.folders.flatMap(flatten), ...folder.files];
+}
+
+function findFolder(folder: Folder, dir: string): Folder | undefined {
+  if (folder.path === dir) {
+    return folder;
+  }
+  for (const sub of folder.folders) {
+    if (dir === sub.path || dir.startsWith(sub.path + '/')) {
+      return findFolder(sub, dir);
+    }
+  }
+  return undefined;
+}
+
 const STATUS_COLORS: Record<string, string> = {
   A: 'gitDecoration.addedResourceForeground',
   M: 'gitDecoration.modifiedResourceForeground',
@@ -201,6 +320,9 @@ export class ItemDecorationProvider implements vscode.FileDecorationProvider {
       return undefined;
     }
     const status = uri.query;
+    if (!status) {
+      return undefined; // folder
+    }
     const badge = status === '?' ? 'U' : status;
     return new vscode.FileDecoration(badge, undefined, new vscode.ThemeColor(STATUS_COLORS[status] ?? 'foreground'));
   }
