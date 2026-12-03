@@ -39,6 +39,18 @@ Flags are highlighted in the editor and the overview ruler, and hovering one sho
 
 *Copy Flags as Markdown* (in the view's `…` menu, or the icon on the Flagged group) copies a checklist you can paste into a PR.
 
+## Old | New
+
+When a file changed a lot, the diff editor pads both sides with empty space to line up the few lines they share, so neither version reads as continuous code. The **Old | New** button (in the diff's title bar, or right-click a file in the sidebar) opens the base version (read-only) and your working file as two ordinary editors side by side instead:
+
+- No padding: each side reads top to bottom as the real file. Removed lines are red on the left, added lines green on the right, and a red or green bar marks where the other side has lines this one doesn't.
+- They open at the line you were on in the diff.
+- You can edit the right side, and the highlights update as you type.
+- Flags, *Mark as Viewed* and *Mark as Viewed & Open Next* work as in the diff. The next file opens as Old | New too.
+- **Show as Diff** in the title bar takes you back to the diff.
+
+Added and deleted files only have one version, so they always open as a diff.
+
 ## Viewed files
 
 Marking a file as viewed records a hash of its content. If the content changes, the file moves back to **Unreviewed**. This includes edits you save yourself as well as outside changes such as a `git pull` or an amend. If you revert the file to exactly the content you reviewed, it goes back to **Viewed**. Set `branchReview.resetViewedOnChange: false` to keep changed files in Viewed with a *changed since viewed* marker instead.

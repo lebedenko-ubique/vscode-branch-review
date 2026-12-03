@@ -5,6 +5,8 @@ import { ReviewModel, ReviewFile } from './review';
 import { ReviewStore, Flag } from './state';
 import { ReviewTreeProvider, ItemDecorationProvider, Node } from './tree';
 import { FlagDecorator, flagsAt, targetFor } from './flags';
+import { OldNewDecorator, OldNewPair } from './oldnew';
+import { mapLine } from './linediff';
 import { BASE_SCHEME, baseUri, parseBaseUri, relativeToRoot, workingUri } from './uris';
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -12,9 +14,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const model = new ReviewModel(store);
   const tree = new ReviewTreeProvider(model);
   const decorator = new FlagDecorator(model, context.extensionUri);
+  const oldNew = new OldNewDecorator(model);
   const view = vscode.window.createTreeView('branchReview.files', { treeDataProvider: tree, showCollapseAll: true });
 
-  context.subscriptions.push(store, model, decorator, view);
+  context.subscriptions.push(store, model, decorator, oldNew, view);
 
   // ---------- base content provider ----------
   // URIs embed the commit sha, so their content never changes.
@@ -46,13 +49,13 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // ---------- helpers ----------
 
-  /** The review file shown in the active diff tab, if it's one of ours. */
+  /** The review file shown in the active diff tab or Old | New pair, if it's one of ours. */
   const activeReviewPath = (): string | undefined => {
     const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     if (input instanceof vscode.TabInputTextDiff) {
       return parseBaseUri(input.original)?.reviewPath;
     }
-    return undefined;
+    return oldNew.activePair()?.reviewPath;
   };
 
   /** Resolve a review path from a tree node, a URI or the active editor. */
@@ -83,14 +86,20 @@ export function activate(context: vscode.ExtensionContext): void {
   function updateEditorContext() {
     const p = activeReviewPath();
     const f = p ? model.file(p) : undefined;
+    // inReviewDiff covers Old | New too, so the review buttons and keybindings work there as well.
     void vscode.commands.executeCommand('setContext', 'branchReview.inReviewDiff', !!p);
+    void vscode.commands.executeCommand('setContext', 'branchReview.inOldNew', !!oldNew.activePair());
     void vscode.commands.executeCommand('setContext', 'branchReview.activeViewed', !!f && f.viewed !== 'unviewed');
     const editor = vscode.window.activeTextEditor;
     const flagged = !!editor && flagsAt(model, editor.document.uri, editor.selection.active.line).length > 0;
     void vscode.commands.executeCommand('setContext', 'branchReview.lineFlagged', flagged);
   }
 
-  const openDiff = async (file: ReviewFile, reveal?: { line: number; endLine: number; side: 'working' | 'base' }) => {
+  const openDiff = async (
+    file: ReviewFile,
+    reveal?: { line: number; endLine: number; side: 'working' | 'base' },
+    column?: vscode.ViewColumn
+  ) => {
     if (!model.root) {
       return;
     }
@@ -102,7 +111,7 @@ export function activate(context: vscode.ExtensionContext): void {
         : workingUri(model.root, file.path);
     const name = path.posix.basename(file.path);
     const title = `${name} (${model.baseRef} ↔ Working Tree)`;
-    const options: vscode.TextDocumentShowOptions = { preview: true };
+    const options: vscode.TextDocumentShowOptions = { preview: true, viewColumn: column };
     if (reveal && reveal.side === 'working') {
       options.selection = new vscode.Range(reveal.line, 0, reveal.line, 0);
     }
@@ -118,6 +127,63 @@ export function activate(context: vscode.ExtensionContext): void {
     updateEditorContext();
   };
 
+  const hasOldAndNew = (file: ReviewFile) => !['A', '?', 'D'].includes(file.status);
+
+  /** Opens the base version (read-only) and the working file as two plain editors side by side. */
+  const openOldNew = async (
+    file: ReviewFile,
+    at?: { line: number; side: 'old' | 'new' },
+    columns = { old: vscode.ViewColumn.Active, new: vscode.ViewColumn.Beside }
+  ) => {
+    if (!model.root) {
+      return;
+    }
+    const oldDoc = await vscode.workspace.openTextDocument(baseUri({ sha: model.compareSha, path: file.oldPath, reviewPath: file.path }));
+    const newDoc = await vscode.workspace.openTextDocument(workingUri(model.root, file.path));
+    let oldLine = 0;
+    let newLine = 0;
+    if (at) {
+      // Open both sides at the same place in the code.
+      const changes = oldNew.changes(oldDoc, newDoc);
+      oldLine = at.side === 'old' ? at.line : mapLine(changes, at.line, 'new');
+      newLine = at.side === 'new' ? at.line : mapLine(changes, at.line, 'old');
+    }
+    const lineStart = (doc: vscode.TextDocument, line: number) => {
+      const start = doc.lineAt(Math.min(line, doc.lineCount - 1)).range.start;
+      return new vscode.Range(start, start);
+    };
+    await vscode.window.showTextDocument(oldDoc, { viewColumn: columns.old, preview: true, selection: lineStart(oldDoc, oldLine) });
+    await vscode.window.showTextDocument(newDoc, { viewColumn: columns.new, preview: true, selection: lineStart(newDoc, newLine) });
+    updateEditorContext();
+  };
+
+  const pairColumns = (pair: OldNewPair) => ({
+    old: pair.old.viewColumn ?? vscode.ViewColumn.Active,
+    new: pair.new.viewColumn ?? vscode.ViewColumn.Beside,
+  });
+
+  /** Closes the New side of a pair once the diff took over, unless it has your changes or was pinned. */
+  const closeNewSide = async (newUri: vscode.Uri, column: vscode.ViewColumn | undefined) => {
+    const group = vscode.window.tabGroups.all.find((g) => g.viewColumn === column);
+    const tab = group?.tabs.find((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === newUri.toString());
+    if (tab && tab.isPreview && !tab.isDirty) {
+      await vscode.window.tabGroups.close(tab, true);
+    }
+  };
+
+  /** Shows a file the way the current review editor does: as Old | New if that's open, else as a diff. */
+  const openReview = async (file: ReviewFile) => {
+    const pair = oldNew.activePair();
+    if (pair && hasOldAndNew(file)) {
+      await openOldNew(file, undefined, pairColumns(pair));
+    } else {
+      await openDiff(file, undefined, pair?.old.viewColumn);
+      if (pair) {
+        await closeNewSide(pair.new.document.uri, pair.new.viewColumn);
+      }
+    }
+  };
+
   const openNextUnreviewed = async (after?: string) => {
     const all = tree.filesInReviewOrder();
     const unviewed = all.filter((f) => f.viewed === 'unviewed');
@@ -130,7 +196,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const idx = all.findIndex((f) => f.path === after);
       next = all.slice(idx + 1).find((f) => f.viewed === 'unviewed') ?? unviewed[0];
     }
-    await openDiff(next);
+    await openReview(next);
     void view.reveal({ kind: 'file', file: next }, { select: true, focus: false }).then(undefined, () => undefined);
   };
 
@@ -285,6 +351,38 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   reg('branchReview.nextFile', () => openNextUnreviewed(activeReviewPath()));
+
+  reg('branchReview.openOldNew', async (arg?: unknown) => {
+    const p = resolvePath(arg);
+    const file = p ? model.file(p) : undefined;
+    if (!file) {
+      return;
+    }
+    if (!hasOldAndNew(file)) {
+      void vscode.window.showInformationMessage(
+        `Branch Review: ${path.posix.basename(file.path)} was ${file.status === 'D' ? 'deleted' : 'added'}, so there is only one version.`
+      );
+      return;
+    }
+    // Keep the place you're looking at: the cursor line of the diff (either side) or of the pair.
+    const editor = vscode.window.activeTextEditor;
+    const target = editor ? targetFor(model, editor.document.uri) : undefined;
+    const at = editor && target?.path === file.path ? { line: editor.selection.active.line, side: target.side === 'base' ? ('old' as const) : ('new' as const) } : undefined;
+    const pair = oldNew.activePair();
+    await openOldNew(file, at, pair ? pairColumns(pair) : undefined);
+  });
+
+  reg('branchReview.showAsDiff', async () => {
+    const pair = oldNew.activePair();
+    const file = pair ? model.file(pair.reviewPath) : undefined;
+    if (!pair || !file) {
+      return;
+    }
+    const fromOld = vscode.window.activeTextEditor === pair.old;
+    const line = (fromOld ? pair.old : pair.new).selection.active.line;
+    await openDiff(file, { line, endLine: line, side: fromOld ? 'base' : 'working' }, pair.old.viewColumn);
+    await closeNewSide(pair.new.document.uri, pair.new.viewColumn);
+  });
 
   const setUnreviewedAsTree = (asTree: boolean) => {
     const cfg = vscode.workspace.getConfiguration('branchReview');

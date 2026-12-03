@@ -90,6 +90,18 @@
         "icon": "$(arrow-down)"
       },
       {
+        "command": "branchReview.openOldNew",
+        "title": "Open Old | New Side by Side",
+        "category": "Branch Review",
+        "icon": "$(split-horizontal)"
+      },
+      {
+        "command": "branchReview.showAsDiff",
+        "title": "Show as Diff",
+        "category": "Branch Review",
+        "icon": "$(diff)"
+      },
+      {
         "command": "branchReview.viewUnreviewedAsTree",
         "title": "View Unreviewed as Tree",
         "category": "Branch Review",
@@ -212,6 +224,11 @@
           "group": "1_review@2"
         },
         {
+          "command": "branchReview.openOldNew",
+          "when": "view == branchReview.files && viewItem =~ /^file\\./",
+          "group": "1_review@3"
+        },
+        {
           "command": "branchReview.editFlag",
           "when": "view == branchReview.files && viewItem == flag",
           "group": "inline@1"
@@ -248,6 +265,16 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "branchReview.openOldNew",
+          "when": "branchReview.inReviewDiff && !branchReview.inOldNew",
+          "group": "navigation@-4"
+        },
+        {
+          "command": "branchReview.showAsDiff",
+          "when": "branchReview.inOldNew",
+          "group": "navigation@-4"
+        },
         {
           "command": "branchReview.flagLine",
           "when": "branchReview.inReviewDiff",
@@ -299,6 +326,8 @@
         { "command": "branchReview.editFlag", "when": "false" },
         { "command": "branchReview.removeFlag", "when": "false" },
         { "command": "branchReview.goToFlag", "when": "false" },
+        { "command": "branchReview.openOldNew", "when": "branchReview.hasRepo" },
+        { "command": "branchReview.showAsDiff", "when": "branchReview.inOldNew" },
         { "command": "branchReview.viewUnreviewedAsTree", "when": "!config.branchReview.unreviewedAsTree" },
         { "command": "branchReview.viewUnreviewedAsList", "when": "config.branchReview.unreviewedAsTree" }
       ]
