@@ -313,8 +313,8 @@
         },
         "branchReview.resetViewedOnChange": {
           "type": "boolean",
-          "default": false,
-          "description": "Move a viewed file back to Unreviewed when its diff changes. When off, the file stays viewed but is marked as 'changed since viewed'."
+          "default": true,
+          "description": "Move a viewed file back to Unreviewed when its content changes (including your own edits). When off, the file stays viewed but is marked as 'changed since viewed'."
         }
       }
     },

@@ -40,7 +40,7 @@ Flags are highlighted in the editor and the overview ruler, and hovering one sho
 
 ## Viewed files
 
-A file stays in **Viewed** after you mark it. If it later changes outside your editor (for example after a `git pull` or an amend), it gets a *changed since viewed* marker. Edits you save yourself don't count. Set `branchReview.resetViewedOnChange: true` if such files should move back to Unreviewed instead.
+Marking a file as viewed records a hash of its content. If the content changes, the file moves back to **Unreviewed**. This includes edits you save yourself as well as outside changes such as a `git pull` or an amend. If you revert the file to exactly the content you reviewed, it goes back to **Viewed**. Set `branchReview.resetViewedOnChange: false` to keep changed files in Viewed with a *changed since viewed* marker instead.
 
 ## Settings
 
@@ -49,7 +49,7 @@ A file stays in **Viewed** after you mark it. If it later changes outside your e
 | `branchReview.defaultBase` | `main` | Falls back to `master`, `origin/main`, `origin/master`, `develop` |
 | `branchReview.useMergeBase` | `true` | Diff against the merge-base (PR style) |
 | `branchReview.includeUntracked` | `true` | Include new files that haven't been `git add`-ed |
-| `branchReview.resetViewedOnChange` | `false` | See above |
+| `branchReview.resetViewedOnChange` | `true` | See above |
 
 ## Development
 

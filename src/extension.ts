@@ -156,13 +156,7 @@ export function activate(context: vscode.ExtensionContext): void {
     watcher.onDidChange(() => scheduleRefresh()),
     watcher.onDidCreate(() => scheduleRefresh()),
     watcher.onDidDelete(() => scheduleRefresh()),
-    vscode.workspace.onDidSaveTextDocument(async (doc) => {
-      const rel = model.root ? relativeToRoot(model.root, doc.uri) : undefined;
-      if (rel) {
-        await model.acceptOwnEdit(rel);
-      }
-      scheduleRefresh(100);
-    }),
+    vscode.workspace.onDidSaveTextDocument(() => scheduleRefresh(100)),
     vscode.workspace.onDidChangeWorkspaceFolders(() => scheduleRefresh(0)),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('branchReview')) {

@@ -107,19 +107,19 @@ export class ReviewModel implements vscode.Disposable {
 
       const changed = await git.changedFiles(root, compare, cfg.get<boolean>('includeUntracked', true));
       await this.countUntrackedLines(root, changed);
-      const resetOnChange = cfg.get<boolean>('resetViewedOnChange', false);
+      const resetOnChange = cfg.get<boolean>('resetViewedOnChange', true);
 
       const files: ReviewFile[] = [];
       for (const f of changed) {
+        // Viewed state follows the content: the stored hash is kept on mismatch, so
+        // reverting to the reviewed content makes the file viewed again.
         const entry = this.store.getViewed(f.path);
         let viewed: ViewedState = 'unviewed';
         if (entry) {
           const hash = await this.hashFile(f.path, f.status);
           if (hash === entry.hash) {
             viewed = 'viewed';
-          } else if (resetOnChange) {
-            this.store.setViewed(f.path, undefined);
-          } else {
+          } else if (!resetOnChange) {
             viewed = 'changed';
           }
         }
@@ -201,14 +201,6 @@ export class ReviewModel implements vscode.Disposable {
       f.viewed = viewed ? 'viewed' : 'unviewed';
     }
     this._onDidChange.fire();
-  }
-
-  /** The user saved a file they already marked as viewed: treat their own edit as reviewed. */
-  async acceptOwnEdit(relPath: string): Promise<void> {
-    const f = this.file(relPath);
-    if (f && f.viewed === 'viewed') {
-      this.store.setViewed(relPath, await this.hashFile(relPath, f.status));
-    }
   }
 
   dispose(): void {
